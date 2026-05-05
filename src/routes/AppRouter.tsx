@@ -4,8 +4,10 @@ import { useAuthSession } from '@/features/auth/useAuthSession'
 import { AdminShell } from '@/layouts/AdminShell'
 import { AppShell } from '@/layouts/AppShell'
 import { AuthShell } from '@/layouts/AuthShell'
-import { StudioPage } from '@/pages/app/StudioPage'
 
+const StudioPage = lazy(async () => ({
+  default: (await import('@/pages/app/StudioPage')).StudioPage,
+}))
 const LoginPage = lazy(async () => ({
   default: (await import('@/pages/auth/LoginPage')).LoginPage,
 }))
@@ -135,7 +137,14 @@ export function AppRouter() {
 
       <Route element={<RequireAuth />}>
         <Route path="/app" element={<AppShell />}>
-          <Route path="studio" element={<StudioPage />} />
+          <Route
+            path="studio"
+            element={
+              <LazyRoute>
+                <StudioPage />
+              </LazyRoute>
+            }
+          />
           <Route
             path="templates"
             element={

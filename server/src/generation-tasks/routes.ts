@@ -85,6 +85,10 @@ const generationTaskUpdateSchema = z.object({
   errorMessage: z.string().optional(),
 })
 
+const generationTaskListQuerySchema = z.object({
+  view: z.enum(['full', 'summary']).default('full'),
+})
+
 async function syncDrawBatchSnapshot(userId: string, batchId?: string) {
   if (!batchId) return
 
@@ -107,14 +111,39 @@ async function syncDrawBatchSnapshot(userId: string, batchId?: string) {
   })
 }
 
+function summarizeGenerationTask(task: StoredGenerationTask): StoredGenerationTask {
+  return {
+    ...task,
+    result: task.result
+      ? {
+          ...task.result,
+          generationSnapshot: undefined,
+        }
+      : task.result,
+  }
+}
+
 export async function registerGenerationTaskRoutes(app: FastifyInstance) {
   app.get('/api/generation-tasks', async (request, reply) => {
     const user = await requireAuthenticatedUser(request, reply)
     if (!user) return
 
+    const parsed = generationTaskListQuerySchema.safeParse(request.query)
+    if (!parsed.success) {
+      reply.code(400)
+      return fail('INVALID_INPUT', '任务列表参数不正确')
+    }
+
     const tasks = await getGenerationTaskDomainStore().listGenerationTasksByUserId(user.id)
     const latestTaskMap = buildLatestTaskMap(tasks)
-    return ok(tasks.map((task) => sanitizeTask(task, latestTaskMap)))
+    return ok(
+      tasks.map((task) =>
+        sanitizeTask(
+          parsed.data.view === 'summary' ? summarizeGenerationTask(task) : task,
+          latestTaskMap,
+        ),
+      ),
+    )
   })
 
   app.get('/api/generation-tasks/:id', async (request, reply) => {

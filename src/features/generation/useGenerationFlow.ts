@@ -20,6 +20,7 @@ import {
 import {
   buildGenerationContractSnapshot,
   buildGenerationReferenceSnapshot,
+  canRestoreGenerationReferenceSource,
 } from '@/features/generation/generation.contract'
 import { singleGenerationTimeoutSec } from '@/features/generation/generation.constants'
 import { requestGenerationImage } from '@/features/generation/generation.request'
@@ -34,7 +35,10 @@ import type {
 } from '@/features/generation/generation.types'
 import type { StudioFlowScene } from '@/features/prompt-templates/studioFlowSemantic'
 import type { ConsumerGuidedFlowSnapshot } from '@/features/studio-consumer/consumerGuidedFlow'
-import { validateGenerationInputState } from '@/features/generation/generation.validation'
+import {
+  validateGenerationExecutionConfig,
+  validateGenerationInputState,
+} from '@/features/generation/generation.validation'
 import type { ProviderConfig } from '@/features/provider/provider.types'
 import type { ReferenceImage } from '@/features/references/reference.types'
 import { upsertStoredWork } from '@/features/works/works.storage'
@@ -203,13 +207,27 @@ export function useGenerationFlow({
   startedAtRef,
   status,
 }: UseGenerationFlowOptions) {
-  function validateGenerationInput() {
+  function validateGenerationExecution() {
     if (providerLoading) {
       setStatus('idle')
       setStage('idle')
       setStatusText('正在恢复已保存的接入配置，请稍候再试')
       return false
     }
+
+    const validation = validateGenerationExecutionConfig(config)
+    if (!validation.ok) {
+      setStatus('error')
+      setStage('error')
+      setStatusText(validation.message)
+      if (validation.openSettings) setSettingsOpen(true)
+      return false
+    }
+    return true
+  }
+
+  function validateGenerationInput() {
+    if (!validateGenerationExecution()) return false
 
     const validation = validateGenerationInputState(config, prompt)
     if (!validation.ok) {
@@ -220,6 +238,29 @@ export function useGenerationFlow({
       return false
     }
     return true
+  }
+
+  function buildReferenceImagesFromContract(
+    contract?: GenerationContractSnapshot | null,
+  ): ReferenceImage[] {
+    if (!contract?.references?.sources.length) return []
+    return contract.references.sources.flatMap((reference, index) => {
+      if (!canRestoreGenerationReferenceSource(reference) || !reference.src) return []
+      return [
+        {
+          id: crypto.randomUUID(),
+          src: reference.src,
+          name:
+            reference.name ||
+            `${reference.source === 'work' ? '作品区参考图' : '上传参考图'} #${index + 1}`,
+          source: reference.source,
+          assetId: reference.assetId,
+          assetRemoteKey: reference.assetRemoteKey,
+          workId: reference.workId,
+          workTitle: reference.workTitle,
+        },
+      ]
+    })
   }
 
   async function persistGeneratedWork(image: GalleryImage) {
@@ -363,7 +404,14 @@ export function useGenerationFlow({
     if (cancelRequestedRef.current) throw new DOMException('cancelled', 'AbortError')
   }
 
-  async function requestGeneration(options: GenerationRequestOptions) {
+  async function requestGeneration(
+    options: GenerationRequestOptions,
+    overrides?: {
+      referenceImages?: ReferenceImage[]
+      hasReferenceImage?: boolean
+    },
+  ) {
+    const resolvedReferenceImages = overrides?.referenceImages ?? referenceImages
     return requestGenerationImage(
       {
         config,
@@ -372,8 +420,9 @@ export function useGenerationFlow({
         size,
         quality,
         stream,
-        referenceImages,
-        hasReferenceImage,
+        referenceImages: resolvedReferenceImages,
+        hasReferenceImage:
+          overrides?.hasReferenceImage ?? resolvedReferenceImages.length > 0,
         abortRef,
         setStage,
         setResponseText,
@@ -486,6 +535,7 @@ export function useGenerationFlow({
     drawMode: GenerationMode,
     batchSnapshotId: string,
     abortController: AbortController,
+    contractOverride?: GenerationContractSnapshot,
   ): GenerationRequestOptions {
     const drawSnapshot = {
       count: total,
@@ -502,14 +552,16 @@ export function useGenerationFlow({
       drawIndex: task.index,
       variation: task.variation,
     } satisfies NonNullable<GenerationRequestOptions['drawSnapshot']>
-    const contract = buildFlowGenerationContract({
-      mode: drawMode,
-      requestPrompt: task.prompt,
-      workspacePrompt,
-      qualityValue: drawSafeMode ? 'low' : quality,
-      streamValue: true,
-      drawSnapshot,
-    })
+    const contract =
+      contractOverride ??
+      buildFlowGenerationContract({
+        mode: drawMode,
+        requestPrompt: task.prompt,
+        workspacePrompt,
+        qualityValue: drawSafeMode ? 'low' : quality,
+        streamValue: true,
+        drawSnapshot,
+      })
     return {
       promptText: contract.prompt.request,
       workspacePrompt: contract.prompt.workspace,
@@ -561,6 +613,8 @@ export function useGenerationFlow({
       batchSnapshotId: string
       maxRetries: number
       manualRetry?: boolean
+      contract?: GenerationContractSnapshot
+      referenceImages?: ReferenceImage[]
       onSuccess?: (image: GalleryImage) => void
       onFailure?: (task: DrawTask) => void
     },
@@ -617,7 +671,12 @@ export function useGenerationFlow({
             options.drawMode,
             options.batchSnapshotId,
             controller,
+            options.contract,
           ),
+          {
+            referenceImages: options.referenceImages,
+            hasReferenceImage: (options.referenceImages?.length ?? 0) > 0,
+          },
         )
         taskControllersRef.current.delete(task.id)
         const latestAfterRequest = drawTaskSnapshotsRef.current.get(task.id) ?? task
@@ -771,6 +830,7 @@ export function useGenerationFlow({
         return {
           ...task,
           generationTaskId: createdTask?.id,
+          contract,
         }
       }),
     )
@@ -992,16 +1052,36 @@ export function useGenerationFlow({
       if (task?.retryable === false) setStatusText(`${task.title} 不可重试`)
       return
     }
-    if (!validateGenerationInput()) return
+    if (!validateGenerationExecution()) return
+    const retryContract = task.contract
+    if (!retryContract?.prompt.request.trim()) {
+      setStatus('error')
+      setStage('error')
+      setStatusText(`${task.title} 缺少可重试的原始请求 Prompt`)
+      return
+    }
+    const retryReferenceImages = buildReferenceImagesFromContract(retryContract)
+    const expectedReferenceCount = retryContract.references?.count ?? 0
+    if (
+      retryContract.parameters.mode.includes('image2image') &&
+      retryReferenceImages.length < expectedReferenceCount
+    ) {
+      setStatus('error')
+      setStage('error')
+      setStatusText(
+        `${task.title} 还缺少 ${expectedReferenceCount - retryReferenceImages.length} 张参考图，当前不能直接同版重试。请先补齐参考图后再重试。`,
+      )
+      return
+    }
     cancelRequestedRef.current = false
     const batch = [...drawTaskSnapshotsRef.current.values()].filter(
       (item) => item.batchId === task.batchId,
     )
-    const total = Math.max(batch.length, task.index)
+    const total = retryContract.draw?.count ?? Math.max(batch.length, task.index)
     const batchSnapshotId = crypto.randomUUID()
     const concurrency = 1
-    const drawMode: GenerationMode = hasReferenceImage ? 'draw-image2image' : 'draw-text2image'
-    const workspacePrompt = prompt.trim()
+    const drawMode = retryContract.parameters.mode
+    const workspacePrompt = retryContract.prompt.workspace
 
     startedAtRef.current = Date.now()
     setStatus('loading')
@@ -1017,6 +1097,8 @@ export function useGenerationFlow({
         batchSnapshotId,
         maxRetries: 0,
         manualRetry: true,
+        contract: retryContract,
+        referenceImages: retryReferenceImages,
       })
       updateBatchCounts(task.batchId)
       setStatus(outcome === 'success' ? 'success' : 'error')

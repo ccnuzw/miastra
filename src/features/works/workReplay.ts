@@ -1,6 +1,6 @@
 import type { GenerationTaskRecord } from '@/features/generation/generation.api'
 import {
-  getGenerationSnapshotReferenceCount,
+  canRestoreGenerationReferenceSource,
   resolveGenerationContractFromTask,
   resolveGenerationContractFromWork,
   resolveGenerationContractSnapshot,
@@ -15,7 +15,6 @@ import type {
 } from '@/features/generation/generation.types'
 import {
   getStudioFlowActionLabel,
-  getStudioFlowScene,
 } from '@/features/prompt-templates/studioFlowSemantic'
 import {
   normalizeConsumerGuidedFlowActionPlan,
@@ -223,7 +222,7 @@ export function consumeWorkReplayPayload() {
 export function buildReferenceImagesFromWork(work: GalleryImage): ReferenceImage[] {
   const references = resolveGenerationContractSnapshot(work.generationSnapshot).references?.sources ?? []
   return references.flatMap((reference, index) => {
-    if (!reference.src) return []
+    if (!canRestoreGenerationReferenceSource(reference) || !reference.src) return []
     return [
       {
         id: crypto.randomUUID(),
@@ -381,7 +380,6 @@ function getSourceKindLabel(kind: WorkVersionSourceKind) {
       return '上传参考派生'
     case 'draw-batch':
       return '抽卡批次变体'
-    case 'text-root':
     default:
       return '文字首版'
   }
@@ -401,7 +399,6 @@ function buildSourceDecisionLabel(kind: WorkVersionSourceKind) {
       return '来源判断：当前节点主要由上传参考图驱动'
     case 'draw-batch':
       return '来源判断：当前节点仍属于同一抽卡批次变体链'
-    case 'text-root':
     default:
       return '来源判断：当前节点仍是文字起稿主线'
   }
@@ -544,7 +541,6 @@ function getDeltaToneLabel(tone: WorkVersionDeltaTone) {
       return '重试'
     case 'carry':
       return '沿用'
-    case 'change':
     default:
       return '变化'
   }
@@ -1114,7 +1110,7 @@ function buildWorkContext(
   const contract = resolveWorkGenerationContract(work)
   const expectedReferenceCount = contract.references?.count ?? 0
   const restorableReferenceCount = (contract.references?.sources ?? []).filter(
-    (item) => Boolean(item.src),
+    (item) => canRestoreGenerationReferenceSource(item),
   ).length
   const originCounts = countReferenceOrigins(contract.references)
   const parentSummary =
@@ -1219,7 +1215,7 @@ function buildTaskReferenceSnapshot(
   task: GenerationTaskRecord,
 ): GenerationReferenceSnapshot | undefined {
   const references = task.payload.referenceImages ?? []
-  const savedCount = references.filter((item) => Boolean(item.src)).length
+  const savedCount = references.filter((item) => canRestoreGenerationReferenceSource(item)).length
   const parentSummary = task.parentTaskId
     ? task.retryAttempt > 0
       ? `任务 ${trimTaskId(task.parentTaskId)} 的同一版结果`
@@ -1246,7 +1242,7 @@ function buildTaskReferenceSnapshot(
       name: item.name,
       assetId: item.assetId,
       assetRemoteKey: item.assetRemoteKey,
-      src: item.src,
+      src: canRestoreGenerationReferenceSource(item) ? item.src : undefined,
     })),
     note:
       savedCount === references.length
@@ -1588,8 +1584,11 @@ export function getTaskVersionSourceSummary(
   const expectedReferenceCount =
     canonicalReplayContract.references?.count ?? task.payload.referenceImages?.length ?? 0
   const restorableReferenceCount =
-    canonicalReplayContract.references?.sources?.filter((item) => Boolean(item.src)).length ??
-    task.payload.referenceImages?.filter((item) => Boolean(item.src)).length ??
+    canonicalReplayContract.references?.sources?.filter((item) =>
+      canRestoreGenerationReferenceSource(item),
+    ).length ??
+    task.payload.referenceImages?.filter((item) => canRestoreGenerationReferenceSource(item))
+      .length ??
     0
   const sceneLabel = buildSceneLabel(sceneSnapshot, hasReferences)
   const deltaItems = buildVersionDeltaItems({

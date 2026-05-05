@@ -243,8 +243,9 @@ export function prepareGalleryForPersistence(gallery: GalleryImage[], maxInlineB
   })
 }
 
-export async function readStoredGallery() {
-  const gallery = await apiRequest<GalleryImage[]>('/api/works')
+export async function readStoredGallery(options: { view?: 'full' | 'summary' } = {}) {
+  const query = options.view === 'summary' ? '?view=summary' : ''
+  const gallery = await apiRequest<GalleryImage[]>(`/api/works${query}`)
   return normalizeGallery(gallery)
 }
 

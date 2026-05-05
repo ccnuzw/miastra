@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { getStudioFlowScene } from '@/features/prompt-templates/studioFlowSemantic'
 import {
   buildGenerationContractSnapshot,
+  buildGenerationReferenceSnapshot,
   buildGenerationSnapshotFromContract,
   resolveGenerationContractFromTask,
   resolveGenerationContractSnapshot,
@@ -279,5 +280,51 @@ describe('generation.contract', () => {
     expect(contract.prompt.request).toBe('合同请求')
     expect(contract.prompt.workspace).toBe('合同工作区')
     expect(contract.parameters.providerId).toBe('legacy-provider')
+  })
+
+  it('only persists stable work references into reusable snapshots', () => {
+    const references = buildGenerationReferenceSnapshot([
+      {
+        id: 'work-ref',
+        source: 'work',
+        name: '上一版结果',
+        src: 'https://example.com/work.png',
+      },
+      {
+        id: 'upload-ref',
+        source: 'upload',
+        name: '本地上传图',
+        src: 'blob:https://example.com/upload',
+      },
+    ])
+
+    expect(references?.count).toBe(2)
+    expect(references?.sources[0]?.src).toBe('https://example.com/work.png')
+    expect(references?.sources[1]?.src).toBeUndefined()
+  })
+
+  it('derives replayable references from task payload without trusting upload blobs', () => {
+    const contract = resolveGenerationContractFromTask({
+      payload: {
+        mode: 'image2image',
+        title: '商品图',
+        promptText: '保留主体',
+        workspacePrompt: '保留主体',
+        requestPrompt: '保留主体',
+        size: '1024x1024',
+        quality: 'high',
+        model: 'gpt-image-1',
+        providerId: 'openai',
+        stream: false,
+        referenceImages: [
+          { source: 'work', name: '上一版', src: 'https://example.com/work.png' },
+          { source: 'upload', name: '临时上传', src: 'blob:https://example.com/upload' },
+        ],
+      },
+    })
+
+    expect(contract.references?.count).toBe(2)
+    expect(contract.references?.sources[0]?.src).toBe('https://example.com/work.png')
+    expect(contract.references?.sources[1]?.src).toBeUndefined()
   })
 })

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthSession } from '@/features/auth/useAuthSession'
 import type { DrawBatch, DrawStrategy, DrawTask, DrawTaskStatus, VariationStrength } from '@/features/draw-card/drawCard.types'
 import { drawStrategyOptions, variationDimensions } from '@/features/draw-card/drawCard.constants'
+import { resolveGenerationContractFromTask } from '@/features/generation/generation.contract'
 import { listGenerationTasks, updateGenerationTask, type GenerationTaskRecord } from '@/features/generation/generation.api'
 import { clampDrawConcurrency, drawStatusMeta } from '@/features/draw-card/drawCard.utils'
 import type { GalleryImage } from '@/features/works/works.types'
@@ -140,6 +141,7 @@ function toDrawTask(task: GenerationTaskRecord): DrawTask | null {
     retryCount: task.retryAttempt,
     snapshotId: task.payload.snapshotId,
     generationTaskId: task.id,
+    contract: resolveGenerationContractFromTask(task),
     startedAt: undefined,
     finishedAt: undefined,
     updatedAt: getTaskTimestamp(task),

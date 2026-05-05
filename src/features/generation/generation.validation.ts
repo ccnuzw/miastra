@@ -8,18 +8,9 @@ type GenerationInputValidationResult =
       openSettings: boolean
     }
 
-export function validateGenerationInputState(
+export function validateGenerationExecutionConfig(
   config: ProviderConfig,
-  prompt: string,
 ): GenerationInputValidationResult {
-  if (!prompt.trim()) {
-    return {
-      ok: false,
-      message: '请先填写提示词',
-      openSettings: false,
-    }
-  }
-
   if (!config.model.trim()) {
     return {
       ok: false,
@@ -50,4 +41,19 @@ export function validateGenerationInputState(
   }
 
   return { ok: true }
+}
+
+export function validateGenerationInputState(
+  config: ProviderConfig,
+  prompt: string,
+): GenerationInputValidationResult {
+  if (!prompt.trim()) {
+    return {
+      ok: false,
+      message: '请先填写提示词',
+      openSettings: false,
+    }
+  }
+
+  return validateGenerationExecutionConfig(config)
 }

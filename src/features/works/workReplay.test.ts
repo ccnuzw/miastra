@@ -91,7 +91,7 @@ describe('workReplay version summaries', () => {
     expect(workSummary.guidedFlowLabel).toContain('追问：')
     expect(workSummary.guidedFlowLabel).toContain('主体更稳定')
     expect(workSummary.parameterLabel).toContain('参数：图生图')
-    expect(workSummary.referenceLabel).toContain('参考：恢复 2/2')
+    expect(workSummary.referenceLabel).toContain('参考：恢复 1/2')
     expect(workSummary.promptLabel).toContain('请求：')
   })
 
@@ -457,5 +457,46 @@ describe('workReplay version summaries', () => {
     expect(replayed.promptText).toBe('合同请求')
     expect(replayed.generationSnapshot?.requestPrompt).toBe('合同请求')
     expect(replayed.generationSnapshot?.providerId).toBe('openai')
+  })
+
+  it('does not treat upload blob references as restorable replay inputs', () => {
+    const summary = getWorkReplayReferenceSummary({
+      mode: 'image2image',
+      promptText: '继续改这一版',
+      promptSnippet: '继续改这一版',
+      size: '1024x1024',
+      quality: 'high',
+      providerModel: 'gpt-image-1',
+      generationSnapshot: {
+        id: 'snapshot-upload-blob',
+        createdAt: Date.now(),
+        mode: 'image2image',
+        prompt: '继续改这一版',
+        requestPrompt: '继续改这一版',
+        workspacePrompt: '继续改这一版',
+        size: '1024x1024',
+        quality: 'high',
+        model: 'gpt-image-1',
+        providerId: 'openai',
+        apiUrl: '',
+        requestUrl: '',
+        stream: false,
+        references: {
+          count: 1,
+          note: '任务快照记录了上传图。',
+          sources: [
+            {
+              source: 'upload',
+              name: '本地上传图',
+              src: 'blob:https://example.com/local-upload',
+            },
+          ],
+        },
+      },
+    })
+
+    expect(summary.restorableReferenceCount).toBe(0)
+    expect(summary.missingReferenceCount).toBe(1)
+    expect(summary.canAutoGenerate).toBe(false)
   })
 })

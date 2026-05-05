@@ -30,6 +30,10 @@ import {
   studioConsumerResultActionEvent,
   type StudioConsumerResultActionDetail,
 } from '@/features/studio-consumer/ConsumerResultActions'
+import {
+  studioConsumerIntentFeedbackEvent,
+  type StudioConsumerIntentFeedback,
+} from '@/features/studio-consumer/consumerFlow.events'
 import type { ConsumerGuidedFlowSnapshot } from '@/features/studio-consumer/consumerGuidedFlow'
 import { rebaseConsumerGuidedFlowSnapshot } from '@/features/studio-consumer/consumerGuidedFlow'
 import { useStudioSettings } from '@/features/studio/useStudioSettings'
@@ -478,6 +482,17 @@ export function StudioPage() {
       .getElementById('studio-form')
       ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   }, [])
+
+  const handleAttachPreviewReference = useCallback(
+    async (preview: { id?: string; src: string }) => {
+      if (!preview.id) return false
+      const matchedWork = works.gallery.find((item) => item.id === preview.id)
+      if (!matchedWork?.src) return false
+      reference.handlePushReferenceImage(matchedWork)
+      return true
+    },
+    [reference, works.gallery],
+  )
 
   const templateContextSlot = useMemo(() => {
     if (!activeTemplateContext) return null
@@ -1378,7 +1393,7 @@ export function StudioPage() {
       },
       { replace: true },
     )
-  }, [appliedTemplateLaunchKey, consumeTemplateRuntime, navigate, runtime, searchParams, templates])
+  }, [appliedTemplateLaunchKey, consumeTemplateRuntime, navigate, runtime, searchParams, templateError, templates])
 
   useEffect(() => {
     function handleConsumerResultAction(rawEvent: Event) {
@@ -1428,6 +1443,26 @@ export function StudioPage() {
     runtime.setStatus,
     runtime.setStatusText,
   ])
+
+  useEffect(() => {
+    function handleConsumerIntentFeedback(rawEvent: Event) {
+      const event = rawEvent as CustomEvent<StudioConsumerIntentFeedback>
+      runtime.setStage('idle')
+      runtime.setStatus(event.detail.level === 'error' ? 'error' : 'success')
+      runtime.setStatusText(event.detail.message)
+    }
+
+    window.addEventListener(
+      studioConsumerIntentFeedbackEvent,
+      handleConsumerIntentFeedback as EventListener,
+    )
+    return () => {
+      window.removeEventListener(
+        studioConsumerIntentFeedbackEvent,
+        handleConsumerIntentFeedback as EventListener,
+      )
+    }
+  }, [runtime])
 
   function handleGenerateStrategy(value: typeof draw.drawStrategy) {
     const next = draw.applyDrawStrategy(value)
@@ -1606,7 +1641,7 @@ export function StudioPage() {
                     editorTopSlot
                   )
                 }
-                bottomSlot={workbench.isProMode ? <>{templateContextSlot}</> : templateContextSlot}
+                bottomSlot={templateContextSlot}
                 promptProps={{
                   prompt: studio.prompt,
                   negativePrompt: studio.negativePrompt,
@@ -1617,6 +1652,7 @@ export function StudioPage() {
                   onNegativePromptChange: studio.setNegativePrompt,
                   onReferenceUpload: reference.handleReferenceUpload,
                   onRemoveReference: reference.handleRemoveReferenceImage,
+                  onAttachPreviewReference: handleAttachPreviewReference,
                   onSaveTemplate: templateActions.handleSaveCurrentPromptTemplate,
                   onOpenTemplateLibrary: templateActions.handleOpenTemplateLibrary,
                   templateActionDisabled: isGenerating,

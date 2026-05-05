@@ -100,7 +100,11 @@ describe('promptTemplate schema', () => {
       },
     })
 
-    expect(resolvePromptTemplateGuidedFieldDefaultOptionId(structure.fields[0]!)).toBe('realistic')
-    expect(resolvePromptTemplateGuidedFieldRecommendedOptionId(structure.fields[0]!)).toBe('stylized')
+    const [styleField] = structure.fields
+    expect(styleField).toBeDefined()
+    if (!styleField) throw new Error('expected style field to be present')
+
+    expect(resolvePromptTemplateGuidedFieldDefaultOptionId(styleField)).toBe('realistic')
+    expect(resolvePromptTemplateGuidedFieldRecommendedOptionId(styleField)).toBe('stylized')
   })
 })

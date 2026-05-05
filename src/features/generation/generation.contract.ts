@@ -84,6 +84,16 @@ type GenerationTaskContractSource = {
   }
 }
 
+type ReferenceSnapshotSource = GenerationReferenceSnapshot['sources'][number]
+
+export function canRestoreGenerationReferenceSource(
+  reference: Pick<ReferenceSnapshotSource, 'source' | 'src'>,
+) {
+  if (reference.source !== 'work') return false
+  if (!reference.src?.trim()) return false
+  return !reference.src.startsWith('blob:')
+}
+
 function resolveContractScene(
   scene: StudioFlowScene | undefined,
   guidedFlow: ConsumerGuidedFlowSnapshot | null | undefined,
@@ -146,6 +156,9 @@ export function buildGenerationReferenceSnapshot(
   referenceImages: ReferenceImage[],
 ): GenerationReferenceSnapshot | undefined {
   if (!referenceImages.length) return undefined
+  const savedCount = referenceImages.filter((reference) =>
+    canRestoreGenerationReferenceSource(reference),
+  ).length
   return {
     count: referenceImages.length,
     sources: referenceImages.map((reference, index) => ({
@@ -155,11 +168,37 @@ export function buildGenerationReferenceSnapshot(
         `${reference.source === 'work' ? '作品区参考图' : '上传参考图'} #${index + 1}`,
       assetId: reference.assetId,
       assetRemoteKey: reference.assetRemoteKey,
-      src: reference.src,
+      src: canRestoreGenerationReferenceSource(reference) ? reference.src : undefined,
       workId: reference.workId,
       workTitle: reference.workTitle,
     })),
-    note: '图生图参考图仅保存数量与来源提示，不保存图片二进制；复用参数时需重新提供参考图。',
+    note:
+      savedCount > 0
+        ? `本次保存了 ${savedCount}/${referenceImages.length} 张可稳定恢复的参考图预览；上传参考图与临时本地链接不会持久化，复用参数时可能仍需重新提供参考图。`
+        : '本次只保存参考图数量与来源提示；上传参考图与临时本地链接不会持久化，复用参数时需重新提供参考图。',
+  }
+}
+
+function buildGenerationReferenceSnapshotFromTaskPayload(
+  referenceImages?: GenerationTaskContractSource['payload']['referenceImages'],
+): GenerationReferenceSnapshot | undefined {
+  if (!referenceImages?.length) return undefined
+  const savedCount = referenceImages.filter((reference) =>
+    canRestoreGenerationReferenceSource(reference),
+  ).length
+  return {
+    count: referenceImages.length,
+    sources: referenceImages.map((reference) => ({
+      source: reference.source,
+      name: reference.name,
+      assetId: reference.assetId,
+      assetRemoteKey: reference.assetRemoteKey,
+      src: canRestoreGenerationReferenceSource(reference) ? reference.src : undefined,
+    })),
+    note:
+      savedCount > 0
+        ? `任务快照已保存 ${savedCount}/${referenceImages.length} 张可稳定恢复的参考图。`
+        : '任务快照未保存可稳定恢复的参考图文件，仅保留来源描述。',
   }
 }
 
@@ -289,6 +328,8 @@ export function resolveGenerationContractFromTask(
     task.payload.workspacePrompt ||
     input.workspacePromptFallback ||
     requestPrompt
+  const taskReferences =
+    input.references ?? buildGenerationReferenceSnapshotFromTaskPayload(task.payload.referenceImages)
 
   return resolveGenerationContractSnapshot(input.snapshot, {
     scene: input.scene,
@@ -300,10 +341,10 @@ export function resolveGenerationContractFromTask(
     model: input.model ?? task.result?.providerModel ?? task.payload.model,
     providerId: input.providerId ?? task.payload.providerId,
     stream: input.stream ?? task.payload.stream,
-    references: input.references,
+    references: taskReferences,
     draw: input.draw ?? task.payload.draw,
     guidedFlow: input.guidedFlow,
-    hasReferences: Boolean(input.references?.count ?? task.payload.referenceImages?.length),
+    hasReferences: Boolean(taskReferences?.count ?? task.payload.referenceImages?.length),
   })
 }
 

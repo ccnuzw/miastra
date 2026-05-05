@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom'
 import { useEffect } from 'react'
 import { Download, ImagePlus, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { canRestoreGenerationReferenceSource } from '@/features/generation/generation.contract'
 import type { GenerationDrawSnapshot, GenerationMode, GenerationReferenceSnapshot } from '@/features/generation/generation.types'
 import { getAssetSyncLabel } from './works.asset'
 import { getWorkReplayActionLabels, getWorkReplayHint, getWorkReplayReferenceSummary, getWorkReplayStatusText } from './workReplay'
@@ -49,7 +50,10 @@ function buildReferenceRows(references?: GenerationReferenceSnapshot): Parameter
   const sources = Array.isArray(references.sources) ? references.sources : []
   return [
     { label: '参考图数量', value: references.count },
-    { label: '可恢复项', value: sources.filter((item) => Boolean(item.src)).length },
+    {
+      label: '可恢复项',
+      value: sources.filter((item) => canRestoreGenerationReferenceSource(item)).length,
+    },
     { label: '来源概览', value: sources.length ? sources.map((item) => `${item.source === 'work' ? '作品' : '上传'}:${item.name}`).join(' / ') : '未记录来源' },
   ]
 }
@@ -109,7 +113,11 @@ function ReferencePreviewGrid({ references }: { references?: GenerationReference
           className="viewer-reference-card"
         >
           <div className="viewer-reference-preview">
-            {item.src ? <img src={item.src} alt={item.name} /> : <span>无预览</span>}
+            {canRestoreGenerationReferenceSource(item) && item.src ? (
+              <img src={item.src} alt={item.name} />
+            ) : (
+              <span>无预览</span>
+            )}
           </div>
           <strong>{item.name}</strong>
           <p>{item.source === 'work' ? '作品参考图' : '上传参考图'}</p>
@@ -156,6 +164,19 @@ export function ImageViewerModal({
     }
   }, [isOpen])
 
+  useEffect(() => {
+    if (!isOpen) return
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isOpen, onClose])
+
   if (!isOpen || !image) return null
 
   const snapshot = image.generationSnapshot
@@ -192,11 +213,15 @@ export function ImageViewerModal({
       role="dialog"
       aria-modal="true"
       aria-label="图片放大预览"
-      onClick={(event) => {
+      tabIndex={-1}
+      onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onClose()
+      }}
     >
-      <div className="image-viewer-card" onClick={(event) => event.stopPropagation()}>
+      <div className="image-viewer-card">
         <div className="image-viewer-header">
           <div className="min-w-0">
             <p className="eyebrow">Preview</p>

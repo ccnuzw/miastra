@@ -58,6 +58,10 @@ const workDeleteBatchSchema = z.object({
   ids: z.array(z.string()).min(1),
 })
 
+const worksListQuerySchema = z.object({
+  view: z.enum(['full', 'summary']).default('full'),
+})
+
 const workBatchTagSchema = z.object({
   ids: z.array(z.string()).min(1),
   tag: z.string().trim().min(1),
@@ -112,13 +116,29 @@ function stripUserId(work: StoredWork) {
   return payload
 }
 
+function summarizeWork(work: StoredWork): StoredWork {
+  return {
+    ...work,
+    generationSnapshot: undefined,
+    promptText: undefined,
+  }
+}
+
 export async function registerWorksRoutes(app: FastifyInstance) {
   app.get('/api/works', async (request, reply) => {
     const user = await requireAuthenticatedUser(request, reply)
     if (!user) return
 
+    const parsed = worksListQuerySchema.safeParse(request.query)
+    if (!parsed.success) {
+      reply.code(400)
+      return fail('INVALID_INPUT', '作品列表参数不正确')
+    }
+
     const works = await getContentDomainStore().listWorksByUserId(user.id)
-    return ok(works.map(stripUserId))
+    const payload =
+      parsed.data.view === 'summary' ? works.map((work) => stripUserId(summarizeWork(work))) : works.map(stripUserId)
+    return ok(payload)
   })
 
   app.put('/api/works/replace', async (request, reply) => {

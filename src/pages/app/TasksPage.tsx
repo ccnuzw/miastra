@@ -245,10 +245,41 @@ function getRecommendedDirectLinks(versionSource: ReturnType<typeof getTaskVersi
   return versionSource.recommendedDirectLinkIds.reduce<typeof versionSource.directLinks>(
     (accumulator, id) => {
       const matchedLink = versionSource.directLinks.find((item) => item.id === id)
-      return matchedLink ? [...accumulator, matchedLink] : accumulator
+      if (matchedLink) accumulator.push(matchedLink)
+      return accumulator
     },
     [],
   )
+}
+
+function mergeTaskRecordDetail(
+  current: GenerationTaskRecord | undefined,
+  next: GenerationTaskRecord,
+): GenerationTaskRecord {
+  if (!current) return next
+  return {
+    ...current,
+    ...next,
+    payload: {
+      ...current.payload,
+      ...next.payload,
+    },
+    result:
+      current.result || next.result
+        ? {
+            ...current.result,
+            ...next.result,
+          }
+        : undefined,
+  }
+}
+
+function mergeWorkDetail(current: GalleryImage | undefined, next: GalleryImage): GalleryImage {
+  if (!current) return next
+  return {
+    ...current,
+    ...next,
+  }
 }
 
 export function TasksPage() {
@@ -277,13 +308,21 @@ export function TasksPage() {
 
     try {
       const [nextTasks, nextBatches, nextWorks] = await Promise.all([
-        listGenerationTasks(),
+        listGenerationTasks({ view: background ? 'summary' : 'full' }),
         listDrawBatches(),
-        apiRequest<GalleryImage[]>('/api/works'),
+        apiRequest<GalleryImage[]>(background ? '/api/works?view=summary' : '/api/works'),
       ])
-      setTasks(nextTasks)
+      setTasks((current) => {
+        if (!background) return nextTasks
+        const currentById = new Map(current.map((task) => [task.id, task]))
+        return nextTasks.map((task) => mergeTaskRecordDetail(currentById.get(task.id), task))
+      })
       setBatches(nextBatches)
-      setWorks(nextWorks)
+      setWorks((current) => {
+        if (!background) return nextWorks
+        const currentById = new Map(current.map((work) => [work.id, work]))
+        return nextWorks.map((work) => mergeWorkDetail(currentById.get(work.id), work))
+      })
     } catch (nextError) {
       setError(nextError)
     } finally {

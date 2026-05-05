@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { validateGenerationInputState } from './generation.validation'
+import {
+  validateGenerationExecutionConfig,
+  validateGenerationInputState,
+} from './generation.validation'
 
 describe('generation.validation', () => {
   it('allows managed provider generation without custom api url and api key', () => {
@@ -76,5 +79,18 @@ describe('generation.validation', () => {
       message: '请先填写提示词',
       openSettings: false,
     })
+  })
+
+  it('allows retry-style execution validation without current prompt text', () => {
+    expect(
+      validateGenerationExecutionConfig({
+        mode: 'managed',
+        providerId: 'openai-main',
+        managedProviderId: 'openai-main',
+        apiUrl: '',
+        model: 'gpt-image-2',
+        apiKey: '',
+      }),
+    ).toEqual({ ok: true })
   })
 })

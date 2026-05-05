@@ -81,7 +81,7 @@ const ImageWallTile = memo(function ImageWallTile({
       className={`wall-tile ${selected ? 'wall-tile-selected' : ''}`}
     >
       <button type="button" className="wall-preview-hitbox" onClick={() => onPreview(item)} aria-label={`预览作品 ${item.title}`}>
-        {item.src ? <img src={item.src} alt={item.title} /> : null}
+        {item.src ? <img src={item.src} alt={item.title} loading="lazy" decoding="async" /> : null}
       </button>
       <button
         type="button"

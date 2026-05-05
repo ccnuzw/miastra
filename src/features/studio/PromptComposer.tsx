@@ -1,8 +1,12 @@
-import { type ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react'
+import { type ChangeEvent, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BookmarkPlus, ImagePlus, Library, Wand2, X } from 'lucide-react'
 import type { ReferenceImage } from '@/features/references/reference.types'
 import type { ConsumerGuidedFlowSnapshot } from '@/features/studio-consumer/consumerGuidedFlow'
-import { studioConsumerIntentEvent, type StudioConsumerIntent } from '@/features/studio-consumer/consumerFlow.events'
+import {
+  dispatchStudioConsumerIntentFeedback,
+  studioConsumerIntentEvent,
+  type StudioConsumerIntent,
+} from '@/features/studio-consumer/consumerFlow.events'
 import { ConsumerTaskEntrySection } from '@/features/studio-home/ConsumerTaskEntrySection'
 import type { ConsumerScenePreset, ConsumerTaskPreset } from '@/features/studio-home/consumerHomePresets'
 import { StudioProPromptPanel } from '@/features/studio-pro/StudioProPromptPanel'
@@ -19,6 +23,9 @@ type PromptComposerProps = {
   onNegativePromptChange: (value: string) => void
   onReferenceUpload: (event: ChangeEvent<HTMLInputElement>) => void
   onRemoveReference: (id: string) => void
+  onAttachPreviewReference?: (
+    preview: NonNullable<StudioConsumerIntent['attachPreview']>,
+  ) => Promise<boolean> | boolean
   onSaveTemplate: () => void
   onOpenTemplateLibrary: () => void
   templateActionDisabled?: boolean
@@ -71,6 +78,7 @@ export function PromptComposer({
   onNegativePromptChange,
   onReferenceUpload,
   onRemoveReference,
+  onAttachPreviewReference,
   onSaveTemplate,
   onOpenTemplateLibrary,
   templateActionDisabled = false,
@@ -107,23 +115,32 @@ export function PromptComposer({
     })
   }, [consumerGuidedFlow])
 
-  function focusComposer() {
+  const focusComposer = useCallback(() => {
     textareaRef.current?.focus()
     textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
+  }, [])
 
-  async function attachPreviewAsReference(preview: NonNullable<StudioConsumerIntent['attachPreview']>) {
-    if (!inputRef.current) return
-    const response = await fetch(preview.src)
-    const blob = await response.blob()
-    const extension = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg'
-    const filename = `${(preview.title || 'continue-edit').replace(/\s+/gu, '-').toLowerCase()}.${extension}`
-    const file = new File([blob], filename, { type: blob.type || 'image/png' })
-    const transfer = new DataTransfer()
-    transfer.items.add(file)
-    inputRef.current.files = transfer.files
-    inputRef.current.dispatchEvent(new Event('change', { bubbles: true }))
-  }
+  const attachPreviewAsReference = useCallback(
+    async (preview: NonNullable<StudioConsumerIntent['attachPreview']>) => {
+      if (await onAttachPreviewReference?.(preview)) return true
+      if (!inputRef.current) return false
+      const response = await fetch(preview.src)
+      const blob = await response.blob()
+      const extension = blob.type.includes('png')
+        ? 'png'
+        : blob.type.includes('webp')
+          ? 'webp'
+          : 'jpg'
+      const filename = `${(preview.title || 'continue-edit').replace(/\s+/gu, '-').toLowerCase()}.${extension}`
+      const file = new File([blob], filename, { type: blob.type || 'image/png' })
+      const transfer = new DataTransfer()
+      transfer.items.add(file)
+      inputRef.current.files = transfer.files
+      inputRef.current.dispatchEvent(new Event('change', { bubbles: true }))
+      return true
+    },
+    [inputRef, onAttachPreviewReference],
+  )
 
   useEffect(() => {
     function handleConsumerIntent(rawEvent: Event) {
@@ -146,12 +163,23 @@ export function PromptComposer({
           onConsumerGuidedFlowChange?.(event.detail.guidedFlow ?? null)
         }
 
+        let previewAttached = true
         if (event.detail.attachPreview?.src) {
           try {
-            await attachPreviewAsReference(event.detail.attachPreview)
+            previewAttached = await attachPreviewAsReference(event.detail.attachPreview)
           } catch {
-            // 结果图回推失败时仍保留文字修改链路，避免打断主流程。
+            previewAttached = false
           }
+        }
+
+        if (event.detail.attachPreview?.src && !previewAttached) {
+          dispatchStudioConsumerIntentFeedback({
+            level: 'error',
+            message:
+              '当前结果图没能恢复到参考图托盘，系统已保留文字跟进内容，但不会自动提交。请先手动补上参考图后再继续。',
+          })
+          if (event.detail.focus !== false) focusComposer()
+          return
         }
 
         if (event.detail.openUpload) inputRef.current?.click()
@@ -172,7 +200,13 @@ export function PromptComposer({
     return () => {
       window.removeEventListener(studioConsumerIntentEvent, handleConsumerIntent as EventListener)
     }
-  }, [inputRef, onPromptChange])
+  }, [
+    attachPreviewAsReference,
+    focusComposer,
+    inputRef,
+    onConsumerGuidedFlowChange,
+    onPromptChange,
+  ])
 
   function handleTaskSelect(task: ConsumerTaskPreset) {
     if (task.action === 'continue') {

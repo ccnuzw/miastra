@@ -75,6 +75,11 @@
 | [image-skill-platform-phase9-release-execution-v1.md](./image-skill-platform-phase9-release-execution-v1.md) | 第九阶段最终验收与上线执行清单，定义手工验收视角、回归重点与上线执行准备顺序 |
 | [image-skill-platform-final-acceptance-checklist-v1.md](./image-skill-platform-final-acceptance-checklist-v1.md) | 最终验收执行 Checklist，把第九阶段执行清单压缩为可逐项勾选的页面验收单 |
 | [image-skill-platform-final-merge-and-release-v1.md](./image-skill-platform-final-merge-and-release-v1.md) | 最终合并前检查与发布前收口建议，定义是否可合回 dev、合回前后检查与发布收口动作 |
+| [image-skill-platform-capability-audit-v1.md](./image-skill-platform-capability-audit-v1.md) | 功能对齐审计与模板能力缺口清单，对齐当前实现、外部参考与 Skill / 模板资产层差距 |
+| [image-skill-platform-builtin-template-plan-v1.md](./image-skill-platform-builtin-template-plan-v1.md) | 第一批内置模板建设方案，定义平台内置模板分类、首批模板范围与平台模板分层策略 |
+| [image-skill-platform-template-registry-v1.md](./image-skill-platform-template-registry-v1.md) | 平台模板注册表设计，定义平台内置模板的注册、分类、版本、读取接口与工作台消费方式 |
+| [image-skill-platform-template-separation-v1.md](./image-skill-platform-template-separation-v1.md) | 平台模板与用户模板分层实施方案，定义两类模板的数据、接口、前端展示与复制链路边界 |
+| [image-skill-platform-builtin-template-catalog-v1.md](./image-skill-platform-builtin-template-catalog-v1.md) | 第一批 24 个内置模板清单与字段定义表，定义首批平台模板的场景、字段、结果动作与实现优先级 |
 | [image-skill-platform-consumer-components-v1.md](./image-skill-platform-consumer-components-v1.md) | 普通用户版组件清单与状态清单，定义首页、创作页、结果页的组件层级、页面状态与空态 |
 | [image-skill-platform-consumer-interactions-v1.md](./image-skill-platform-consumer-interactions-v1.md) | 普通用户版交互流与状态流，定义用户动作、系统响应、页面变化和失败恢复策略 |
 | [image-skill-platform-consumer-copy-v1.md](./image-skill-platform-consumer-copy-v1.md) | 普通用户版文案与按钮文案清单，定义标题、按钮、空态、失败态和全局反馈话术 |
@@ -151,14 +156,19 @@
 64. `image-skill-platform-phase9-release-execution-v1.md`
 65. `image-skill-platform-final-acceptance-checklist-v1.md`
 66. `image-skill-platform-final-merge-and-release-v1.md`
-67. `image-skill-platform-consumer-components-v1.md`
-68. `image-skill-platform-consumer-interactions-v1.md`
-69. `image-skill-platform-consumer-copy-v1.md`
-70. `image-skill-platform-consumer-layout-decisions-v1.md`
-71. `development-workflow.md`
-72. `testing-strategy.md`
-73. `troubleshooting.md`
-74. `current-project-status.md`
+67. `image-skill-platform-capability-audit-v1.md`
+68. `image-skill-platform-builtin-template-plan-v1.md`
+69. `image-skill-platform-template-registry-v1.md`
+70. `image-skill-platform-template-separation-v1.md`
+71. `image-skill-platform-builtin-template-catalog-v1.md`
+72. `image-skill-platform-consumer-components-v1.md`
+73. `image-skill-platform-consumer-interactions-v1.md`
+74. `image-skill-platform-consumer-copy-v1.md`
+75. `image-skill-platform-consumer-layout-decisions-v1.md`
+76. `development-workflow.md`
+77. `testing-strategy.md`
+78. `troubleshooting.md`
+79. `current-project-status.md`
 
 ## 相关入口
 

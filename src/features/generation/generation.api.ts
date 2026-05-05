@@ -180,8 +180,9 @@ export async function postFormImageGeneration(params: {
 
 export { extractGenerationError, extractImageSrc, readGenerationResponse, responseDebugHeaders }
 
-export async function listGenerationTasks() {
-  return apiRequest<GenerationTaskRecord[]>('/api/generation-tasks')
+export async function listGenerationTasks(options: { view?: 'full' | 'summary' } = {}) {
+  const query = options.view === 'summary' ? '?view=summary' : ''
+  return apiRequest<GenerationTaskRecord[]>(`/api/generation-tasks${query}`)
 }
 
 export async function listDrawBatches() {

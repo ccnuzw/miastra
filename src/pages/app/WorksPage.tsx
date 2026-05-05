@@ -55,7 +55,8 @@ export function WorksPage() {
       typeof versionSource.directLinks
     >((accumulator, id) => {
       const matchedLink = versionSource.directLinks.find((item) => item.id === id)
-      return matchedLink ? [...accumulator, matchedLink] : accumulator
+      if (matchedLink) accumulator.push(matchedLink)
+      return accumulator
     }, [])
     const changedDeltaItems = versionSource.deltaItems.filter((item) => item.tone !== 'carry')
     const compactDeltaItems = changedDeltaItems.length
@@ -90,7 +91,13 @@ export function WorksPage() {
     return (
       <article key={work.id} className="progress-card">
         {work.src ? (
-          <img className="h-56 w-full rounded-2xl object-cover" src={work.src} alt={work.title} />
+          <img
+            className="h-56 w-full rounded-2xl object-cover"
+            src={work.src}
+            alt={work.title}
+            loading="lazy"
+            decoding="async"
+          />
         ) : (
           <div className="flex h-56 w-full flex-col items-center justify-center rounded-2xl border border-dashed border-porcelain-50/15 bg-ink-950/[0.32] px-4 text-center">
             <p className="text-sm font-semibold text-porcelain-50">预览图暂未恢复</p>

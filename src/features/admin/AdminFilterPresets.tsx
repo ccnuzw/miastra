@@ -13,7 +13,8 @@ export function AdminFilterPresets({ presets }: AdminFilterPresetsProps) {
   if (!presets.length) return null
 
   return (
-    <div className="admin-filter-strip" aria-label="常用筛选预设">
+    <fieldset className="admin-filter-strip">
+      <legend className="sr-only">常用筛选预设</legend>
       {presets.map((preset) => (
         <button
           key={preset.key}
@@ -24,6 +25,6 @@ export function AdminFilterPresets({ presets }: AdminFilterPresetsProps) {
           {preset.label}
         </button>
       ))}
-    </div>
+    </fieldset>
   )
 }

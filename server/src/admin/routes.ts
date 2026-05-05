@@ -25,7 +25,7 @@ import {
 import { cancelGenerationTaskProcessing } from '../generation-tasks/worker'
 import { appendAuditLogToStore } from '../lib/audit'
 import { fail, ok } from '../lib/http'
-import { storeRepository } from '../lib/store'
+import { getPostgresRepositories, isPostgresStoreBackend, storeRepository } from '../lib/store'
 import {
   normalizeManagedProvider,
   normalizeManagedProviderModels,
@@ -287,6 +287,663 @@ function normalizeStringList(values: string[]) {
   return Array.from(new Set(values.map((item) => item.trim()).filter(Boolean)))
 }
 
+function buildPaginationMeta(total: number, page: number, limit: number) {
+  const totalPages = Math.max(1, Math.ceil(total / limit))
+  const safePage = Math.min(page, totalPages)
+  const offset = (safePage - 1) * limit
+  return {
+    total,
+    totalPages,
+    safePage,
+    limit,
+    offset,
+  }
+}
+
+function toIsoDateTime(value: unknown) {
+  if (!value) return null
+  return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString()
+}
+
+function toAdminUserTarget(row: Record<string, unknown>): AuthRecord {
+  return {
+    id: String(row.id),
+    email: String(row.email),
+    nickname: String(row.nickname),
+    role: row.role as AuthRecord['role'],
+    status: row.status === 'frozen' || row.status === 'disabled' ? row.status : 'active',
+    statusReason: row.status_reason ? String(row.status_reason) : null,
+    statusUpdatedAt: toIsoDateTime(row.status_updated_at),
+    statusUpdatedBy: row.status_updated_by ? String(row.status_updated_by) : null,
+    allowManagedProviders: row.allow_managed_providers !== false,
+    allowCustomProvider: row.allow_custom_provider !== false,
+    allowedManagedProviderIds: Array.isArray(row.allowed_managed_provider_ids_json)
+      ? row.allowed_managed_provider_ids_json.map(String)
+      : [],
+    allowedModels: Array.isArray(row.allowed_models_json)
+      ? row.allowed_models_json.map(String)
+      : [],
+    passwordHash: '',
+    createdAt: toIsoDateTime(row.created_at) ?? new Date().toISOString(),
+    updatedAt: toIsoDateTime(row.updated_at) ?? new Date().toISOString(),
+    passwordResetToken: null,
+    passwordResetExpiresAt: null,
+  }
+}
+
+function mapAdminUserListRow(row: Record<string, unknown>, actor: AuthRecord) {
+  const user = toAdminUserTarget(row)
+  const quotaProfile =
+    row.plan_name === null || row.plan_name === undefined
+      ? null
+      : ({
+          userId: user.id,
+          planName: String(row.plan_name),
+          quotaTotal: Number(row.quota_total),
+          quotaUsed: Number(row.quota_used),
+          quotaRemaining: Number(row.quota_remaining),
+          renewsAt: toIsoDateTime(row.renews_at),
+          updatedAt: toIsoDateTime(row.quota_updated_at) ?? user.updatedAt,
+        } satisfies StoredQuotaProfile)
+
+  return {
+    id: user.id,
+    email: user.email,
+    nickname: user.nickname,
+    role: user.role,
+    status: user.status,
+    statusReason: user.statusReason ?? null,
+    statusUpdatedAt: user.statusUpdatedAt ?? null,
+    statusUpdatedBy: user.statusUpdatedBy ?? null,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+    lastLoginAt: toIsoDateTime(row.last_login_at),
+    activeSessionCount: Number(row.active_session_count ?? 0),
+    workCount: Number(row.work_count ?? 0),
+    taskCount: Number(row.task_count ?? 0),
+    quotaProfile,
+    providerPolicy: {
+      allowManagedProviders: user.allowManagedProviders !== false,
+      allowCustomProvider: user.allowCustomProvider !== false,
+      allowedManagedProviderIds: user.allowedManagedProviderIds ?? [],
+      allowedModels: user.allowedModels ?? [],
+    },
+    management: getAdminUserManagement(actor, user),
+  }
+}
+
+function mapAdminWorkRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    userEmail: row.user_email ? String(row.user_email) : undefined,
+    userNickname: row.user_nickname ? String(row.user_nickname) : undefined,
+    title: String(row.title ?? ''),
+    src: row.src ? String(row.src) : undefined,
+    meta: String(row.meta ?? ''),
+    variation: row.variation ? String(row.variation) : undefined,
+    batchId: row.batch_id ? String(row.batch_id) : undefined,
+    drawIndex: row.draw_index === null || row.draw_index === undefined ? undefined : Number(row.draw_index),
+    taskStatus: row.task_status ? String(row.task_status) : undefined,
+    error: row.error ? String(row.error) : undefined,
+    retryable: row.retryable === null || row.retryable === undefined ? undefined : Boolean(row.retryable),
+    retryCount: row.retry_count === null || row.retry_count === undefined ? undefined : Number(row.retry_count),
+    createdAt: row.created_at === null || row.created_at === undefined ? undefined : Number(row.created_at),
+    mode: row.mode ? String(row.mode) : undefined,
+    providerModel: row.provider_model ? String(row.provider_model) : undefined,
+    size: row.size ? String(row.size) : undefined,
+    quality: row.quality ? String(row.quality) : undefined,
+    snapshotId: row.snapshot_id ? String(row.snapshot_id) : undefined,
+    generationSnapshot: row.generation_snapshot_json ?? undefined,
+    promptSnippet: row.prompt_snippet ? String(row.prompt_snippet) : undefined,
+    promptText: row.prompt_text ? String(row.prompt_text) : undefined,
+    assetId: row.asset_id ? String(row.asset_id) : undefined,
+    assetStorage: row.asset_storage ? String(row.asset_storage) : undefined,
+    assetSyncStatus: row.asset_sync_status ? String(row.asset_sync_status) : undefined,
+    assetRemoteKey: row.asset_remote_key ? String(row.asset_remote_key) : undefined,
+    assetRemoteUrl: row.asset_remote_url ? String(row.asset_remote_url) : undefined,
+    assetUpdatedAt:
+      row.asset_updated_at === null || row.asset_updated_at === undefined
+        ? undefined
+        : Number(row.asset_updated_at),
+  }
+}
+
+function isRetryableAdminTaskStatus(status: StoredGenerationTask['status']) {
+  return status === 'failed' || status === 'cancelled' || status === 'timeout'
+}
+
+function mapAdminTaskRow(row: Record<string, unknown>) {
+  const status = row.status as StoredGenerationTask['status']
+  const retryAttempt =
+    row.retry_attempt === null || row.retry_attempt === undefined ? 0 : Number(row.retry_attempt)
+  const rootTaskId = row.root_task_id ? String(row.root_task_id) : String(row.id)
+  const parentTaskId = row.parent_task_id ? String(row.parent_task_id) : undefined
+  const batchId = row.batch_id ? String(row.batch_id) : undefined
+  const drawIndex =
+    row.draw_index === null || row.draw_index === undefined ? undefined : Number(row.draw_index)
+  const variation = row.variation ? String(row.variation) : undefined
+
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    userEmail: row.user_email ? String(row.user_email) : undefined,
+    userNickname: row.user_nickname ? String(row.user_nickname) : undefined,
+    status,
+    batchId,
+    drawIndex,
+    variation,
+    retryAttempt,
+    rootTaskId,
+    parentTaskId,
+    retryable: Boolean(row.is_latest_in_slot) && isRetryableAdminTaskStatus(status),
+    progress: row.progress === null || row.progress === undefined ? undefined : Number(row.progress),
+    createdAt: toIsoDateTime(row.created_at) ?? new Date().toISOString(),
+    updatedAt: toIsoDateTime(row.updated_at) ?? new Date().toISOString(),
+    errorMessage: row.error_message ? String(row.error_message) : undefined,
+    payload: row.payload_json as StoredGenerationTask['payload'],
+    result: (row.result_json ?? undefined) as StoredGenerationTask['result'],
+  }
+}
+
+function mapAdminAuditRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    actorUserId: String(row.actor_user_id),
+    actorRole: row.actor_role as AuditLogRecord['actorRole'],
+    actorEmail: row.actor_email ? String(row.actor_email) : undefined,
+    actorNickname: row.actor_nickname ? String(row.actor_nickname) : undefined,
+    action: String(row.action),
+    targetType: String(row.target_type),
+    targetId: String(row.target_id),
+    payload: row.payload_json,
+    ip: row.ip ? String(row.ip) : undefined,
+    requestId: row.request_id ? String(row.request_id) : undefined,
+    createdAt: toIsoDateTime(row.created_at) ?? new Date().toISOString(),
+  }
+}
+
+async function listAdminUsersFromPostgres(actor: AuthRecord, query: z.infer<typeof usersQuerySchema>) {
+  const { pool } = getPostgresRepositories()
+  const keyword = query.query?.trim().toLowerCase()
+  const keywordLike = keyword ? `%${keyword}%` : null
+
+  const countResult = await pool.query(
+    `
+      WITH user_base AS (
+        SELECT
+          u.id,
+          u.email,
+          u.nickname,
+          u.role,
+          u.status,
+          u.status_reason,
+          u.status_updated_at,
+          u.status_updated_by,
+          u.allow_managed_providers,
+          u.allow_custom_provider,
+          u.allowed_managed_provider_ids_json,
+          u.allowed_models_json,
+          u.created_at,
+          u.updated_at,
+          (
+            SELECT MAX(s.created_at)
+            FROM sessions s
+            WHERE s.user_id = u.id
+          ) AS last_login_at
+        FROM users u
+        WHERE ($1::text IS NULL OR u.role = $1)
+          AND ($2::text IS NULL OR u.status = $2)
+          AND (
+            $3::text IS NULL
+            OR lower(u.nickname) LIKE $3
+            OR lower(u.email) LIKE $3
+          )
+      )
+      SELECT COUNT(*) AS total_count
+      FROM user_base
+      WHERE (
+        $4::text IS NULL
+        OR ($4 = 'never' AND last_login_at IS NULL)
+        OR ($4 = 'recent-7d' AND last_login_at IS NOT NULL AND last_login_at >= NOW() - INTERVAL '7 days')
+        OR ($4 = 'inactive-30d' AND last_login_at IS NOT NULL AND last_login_at <= NOW() - INTERVAL '30 days')
+      )
+    `,
+    [query.role ?? null, query.status ?? null, keywordLike, query.loginState ?? null],
+  )
+  const total = Number(countResult.rows[0]?.total_count ?? 0)
+  const pagination = buildPaginationMeta(total, query.page, query.limit)
+
+  const result = await pool.query(
+    `
+      WITH user_base AS (
+        SELECT
+          u.id,
+          u.email,
+          u.nickname,
+          u.role,
+          u.status,
+          u.status_reason,
+          u.status_updated_at,
+          u.status_updated_by,
+          u.allow_managed_providers,
+          u.allow_custom_provider,
+          u.allowed_managed_provider_ids_json,
+          u.allowed_models_json,
+          u.created_at,
+          u.updated_at,
+          (
+            SELECT MAX(s.created_at)
+            FROM sessions s
+            WHERE s.user_id = u.id
+          ) AS last_login_at
+        FROM users u
+        WHERE ($1::text IS NULL OR u.role = $1)
+          AND ($2::text IS NULL OR u.status = $2)
+          AND (
+            $3::text IS NULL
+            OR lower(u.nickname) LIKE $3
+            OR lower(u.email) LIKE $3
+          )
+      ),
+      filtered AS (
+        SELECT *
+        FROM user_base
+        WHERE (
+          $4::text IS NULL
+          OR ($4 = 'never' AND last_login_at IS NULL)
+          OR ($4 = 'recent-7d' AND last_login_at IS NOT NULL AND last_login_at >= NOW() - INTERVAL '7 days')
+          OR ($4 = 'inactive-30d' AND last_login_at IS NOT NULL AND last_login_at <= NOW() - INTERVAL '30 days')
+        )
+      )
+      SELECT
+        filtered.*,
+        (
+          SELECT COUNT(*)
+          FROM sessions s
+          WHERE s.user_id = filtered.id AND s.revoked_at IS NULL
+        ) AS active_session_count,
+        (
+          SELECT COUNT(*)
+          FROM works w
+          WHERE w.user_id = filtered.id
+        ) AS work_count,
+        (
+          SELECT COUNT(*)
+          FROM generation_tasks gt
+          WHERE gt.user_id = filtered.id
+        ) AS task_count,
+        qp.plan_name,
+        qp.quota_total,
+        qp.quota_used,
+        qp.quota_remaining,
+        qp.renews_at,
+        qp.updated_at AS quota_updated_at
+      FROM filtered
+      LEFT JOIN quota_profiles qp ON qp.user_id = filtered.id
+      ORDER BY filtered.created_at DESC
+      LIMIT $5 OFFSET $6
+    `,
+    [
+      query.role ?? null,
+      query.status ?? null,
+      keywordLike,
+      query.loginState ?? null,
+      pagination.limit,
+      pagination.offset,
+    ],
+  )
+
+  return {
+    items: result.rows.map((row) => mapAdminUserListRow(row, actor)),
+    page: pagination.safePage,
+    limit: pagination.limit,
+    total: pagination.total,
+    totalPages: pagination.totalPages,
+  }
+}
+
+async function listAdminWorksFromPostgres(query: z.infer<typeof worksQuerySchema>) {
+  const { pool } = getPostgresRepositories()
+  const keyword = query.query?.trim().toLowerCase()
+  const keywordLike = keyword ? `%${keyword}%` : null
+
+  const countResult = await pool.query(
+    `
+      SELECT COUNT(*) AS total_count
+      FROM works w
+      JOIN users u ON u.id = w.user_id
+      WHERE ($1::text IS NULL OR w.user_id = $1)
+        AND (
+          $2::text IS NULL
+          OR lower(coalesce(w.title, '')) LIKE $2
+          OR lower(coalesce(w.meta, '')) LIKE $2
+          OR lower(coalesce(w.prompt_text, '')) LIKE $2
+          OR lower(coalesce(w.prompt_snippet, '')) LIKE $2
+          OR lower(coalesce(u.email, '')) LIKE $2
+          OR lower(coalesce(u.nickname, '')) LIKE $2
+        )
+    `,
+    [query.userId ?? null, keywordLike],
+  )
+  const total = Number(countResult.rows[0]?.total_count ?? 0)
+  const pagination = buildPaginationMeta(total, query.page, query.limit)
+
+  const result = await pool.query(
+    `
+      SELECT
+        w.id,
+        w.user_id,
+        u.email AS user_email,
+        u.nickname AS user_nickname,
+        w.title,
+        w.src,
+        w.asset_id,
+        w.asset_storage,
+        w.asset_sync_status,
+        w.asset_remote_key,
+        w.asset_remote_url,
+        w.asset_updated_at,
+        w.meta,
+        w.variation,
+        w.batch_id,
+        w.draw_index,
+        w.task_status,
+        w.error,
+        w.retryable,
+        w.retry_count,
+        w.created_at,
+        w.mode,
+        w.provider_model,
+        w.size,
+        w.quality,
+        w.snapshot_id,
+        w.generation_snapshot_json,
+        w.prompt_snippet,
+        w.prompt_text
+      FROM works w
+      JOIN users u ON u.id = w.user_id
+      WHERE ($1::text IS NULL OR w.user_id = $1)
+        AND (
+          $2::text IS NULL
+          OR lower(coalesce(w.title, '')) LIKE $2
+          OR lower(coalesce(w.meta, '')) LIKE $2
+          OR lower(coalesce(w.prompt_text, '')) LIKE $2
+          OR lower(coalesce(w.prompt_snippet, '')) LIKE $2
+          OR lower(coalesce(u.email, '')) LIKE $2
+          OR lower(coalesce(u.nickname, '')) LIKE $2
+        )
+      ORDER BY w.created_at DESC NULLS LAST
+      LIMIT $3 OFFSET $4
+    `,
+    [query.userId ?? null, keywordLike, pagination.limit, pagination.offset],
+  )
+
+  return {
+    items: result.rows.map(mapAdminWorkRow),
+    page: pagination.safePage,
+    limit: pagination.limit,
+    total: pagination.total,
+    totalPages: pagination.totalPages,
+  }
+}
+
+async function listAdminTasksFromPostgres(query: z.infer<typeof tasksQuerySchema>) {
+  const { pool } = getPostgresRepositories()
+  const keyword = query.query?.trim().toLowerCase()
+  const keywordLike = keyword ? `%${keyword}%` : null
+
+  const sourceFilter = query.view === 'current' ? 'slot_rank = 1' : 'TRUE'
+  const statusFilter = query.status ? 'AND ranked.status = $2' : ''
+  const keywordFilter = keywordLike
+    ? `
+        AND (
+          lower(coalesce(ranked.payload_json->>'title', '')) LIKE $3
+          OR lower(coalesce(ranked.payload_json->>'promptText', '')) LIKE $3
+          OR lower(coalesce(ranked.payload_json->>'meta', '')) LIKE $3
+          OR lower(coalesce(u.email, '')) LIKE $3
+          OR lower(coalesce(u.nickname, '')) LIKE $3
+        )
+      `
+    : ''
+
+  const countParams: Array<string | null> = [query.userId ?? null]
+  if (query.status) countParams.push(query.status)
+  if (keywordLike) countParams.push(keywordLike)
+
+  const countResult = await pool.query(
+    `
+      WITH ranked AS (
+        SELECT
+          gt.id,
+          gt.user_id,
+          gt.status,
+          gt.payload_json,
+          gt.result_json,
+          gt.created_at,
+          gt.updated_at,
+          coalesce((gt.payload_json->'tracking'->>'retryAttempt')::int, 0) AS retry_attempt,
+          coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id) AS root_task_id,
+          CASE
+            WHEN coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') IS NOT NULL THEN
+              coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') || ':' ||
+              coalesce(
+                coalesce(gt.payload_json->'draw'->>'drawIndex', gt.result_json->>'drawIndex'),
+                coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+              )
+            ELSE coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+          END AS slot_key,
+          row_number() OVER (
+            PARTITION BY
+              CASE
+                WHEN coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') IS NOT NULL THEN
+                  coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') || ':' ||
+                  coalesce(
+                    coalesce(gt.payload_json->'draw'->>'drawIndex', gt.result_json->>'drawIndex'),
+                    coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+                  )
+                ELSE coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+              END
+            ORDER BY
+              coalesce((gt.payload_json->'tracking'->>'retryAttempt')::int, 0) DESC,
+              gt.updated_at DESC,
+              gt.created_at DESC
+          ) AS slot_rank
+        FROM generation_tasks gt
+        WHERE ($1::text IS NULL OR gt.user_id = $1)
+      )
+      SELECT COUNT(*) AS total_count
+      FROM ranked
+      JOIN users u ON u.id = ranked.user_id
+      WHERE ${sourceFilter}
+      ${statusFilter}
+      ${keywordFilter}
+    `,
+    countParams,
+  )
+  const total = Number(countResult.rows[0]?.total_count ?? 0)
+  const pagination = buildPaginationMeta(total, query.page, query.limit)
+
+  const dataParams: Array<string | number | null> = [query.userId ?? null]
+  if (query.status) dataParams.push(query.status)
+  if (keywordLike) dataParams.push(keywordLike)
+  dataParams.push(pagination.limit, pagination.offset)
+
+  const limitIndex = dataParams.length - 1
+  const offsetIndex = dataParams.length
+
+  const result = await pool.query(
+    `
+      WITH ranked AS (
+        SELECT
+          gt.id,
+          gt.user_id,
+          gt.status,
+          gt.progress,
+          gt.error_message,
+          gt.payload_json,
+          gt.result_json,
+          gt.created_at,
+          gt.updated_at,
+          coalesce((gt.payload_json->'tracking'->>'retryAttempt')::int, 0) AS retry_attempt,
+          coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id) AS root_task_id,
+          gt.payload_json->'tracking'->>'parentTaskId' AS parent_task_id,
+          coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') AS batch_id,
+          CASE
+            WHEN coalesce(gt.payload_json->'draw'->>'drawIndex', gt.result_json->>'drawIndex') IS NULL THEN NULL
+            ELSE coalesce(gt.payload_json->'draw'->>'drawIndex', gt.result_json->>'drawIndex')::int
+          END AS draw_index,
+          coalesce(gt.result_json->>'variation', gt.payload_json->'draw'->>'variation') AS variation,
+          CASE
+            WHEN coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') IS NOT NULL THEN
+              coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') || ':' ||
+              coalesce(
+                coalesce(gt.payload_json->'draw'->>'drawIndex', gt.result_json->>'drawIndex'),
+                coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+              )
+            ELSE coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+          END AS slot_key,
+          row_number() OVER (
+            PARTITION BY
+              CASE
+                WHEN coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') IS NOT NULL THEN
+                  coalesce(gt.payload_json->'draw'->>'batchId', gt.result_json->>'batchId') || ':' ||
+                  coalesce(
+                    coalesce(gt.payload_json->'draw'->>'drawIndex', gt.result_json->>'drawIndex'),
+                    coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+                  )
+                ELSE coalesce(gt.payload_json->'tracking'->>'rootTaskId', gt.id)
+              END
+            ORDER BY
+              coalesce((gt.payload_json->'tracking'->>'retryAttempt')::int, 0) DESC,
+              gt.updated_at DESC,
+              gt.created_at DESC
+          ) AS slot_rank
+        FROM generation_tasks gt
+        WHERE ($1::text IS NULL OR gt.user_id = $1)
+      )
+      SELECT
+        ranked.*,
+        u.email AS user_email,
+        u.nickname AS user_nickname,
+        (ranked.slot_rank = 1) AS is_latest_in_slot
+      FROM ranked
+      JOIN users u ON u.id = ranked.user_id
+      WHERE ${sourceFilter}
+      ${statusFilter}
+      ${keywordFilter}
+      ORDER BY ranked.updated_at DESC, ranked.created_at DESC
+      LIMIT $${limitIndex} OFFSET $${offsetIndex}
+    `,
+    dataParams,
+  )
+
+  return {
+    items: result.rows.map(mapAdminTaskRow),
+    page: pagination.safePage,
+    limit: pagination.limit,
+    total: pagination.total,
+    totalPages: pagination.totalPages,
+  }
+}
+
+async function listAdminAuditFromPostgres(query: z.infer<typeof auditQuerySchema>) {
+  const { pool } = getPostgresRepositories()
+  const keyword = query.query?.trim().toLowerCase()
+  const keywordLike = keyword ? `%${keyword}%` : null
+  const actionKeyword = query.action?.trim().toLowerCase()
+  const actionLike = actionKeyword ? `%${actionKeyword}%` : null
+  const targetTypeKeyword = query.targetType?.trim().toLowerCase()
+  const targetTypeLike = targetTypeKeyword ? `%${targetTypeKeyword}%` : null
+  const targetIdKeyword = query.targetId?.trim().toLowerCase()
+
+  const countResult = await pool.query(
+    `
+      SELECT COUNT(*) AS total_count
+      FROM audit_logs a
+      LEFT JOIN users u ON u.id = a.actor_user_id
+      WHERE ($1::text IS NULL OR a.actor_role = $1)
+        AND ($2::text IS NULL OR lower(a.action) LIKE $2)
+        AND ($3::text IS NULL OR lower(a.target_type) LIKE $3)
+        AND ($4::text IS NULL OR lower(a.target_id) = $4)
+        AND (
+          $5::text IS NULL
+          OR lower(coalesce(u.email, '')) LIKE $5
+          OR lower(coalesce(u.nickname, '')) LIKE $5
+          OR lower(a.actor_user_id) LIKE $5
+          OR lower(a.action) LIKE $5
+          OR lower(a.target_type) LIKE $5
+          OR lower(a.target_id) LIKE $5
+          OR lower(coalesce(a.request_id, '')) LIKE $5
+          OR lower(coalesce(a.payload_json::text, '')) LIKE $5
+        )
+    `,
+    [
+      query.actorRole ?? null,
+      actionLike,
+      targetTypeLike,
+      targetIdKeyword ?? null,
+      keywordLike,
+    ],
+  )
+  const total = Number(countResult.rows[0]?.total_count ?? 0)
+  const pagination = buildPaginationMeta(total, query.page, query.limit)
+
+  const result = await pool.query(
+    `
+      SELECT
+        a.id,
+        a.actor_user_id,
+        a.actor_role,
+        u.email AS actor_email,
+        u.nickname AS actor_nickname,
+        a.action,
+        a.target_type,
+        a.target_id,
+        a.payload_json,
+        a.ip,
+        a.request_id,
+        a.created_at
+      FROM audit_logs a
+      LEFT JOIN users u ON u.id = a.actor_user_id
+      WHERE ($1::text IS NULL OR a.actor_role = $1)
+        AND ($2::text IS NULL OR lower(a.action) LIKE $2)
+        AND ($3::text IS NULL OR lower(a.target_type) LIKE $3)
+        AND ($4::text IS NULL OR lower(a.target_id) = $4)
+        AND (
+          $5::text IS NULL
+          OR lower(coalesce(u.email, '')) LIKE $5
+          OR lower(coalesce(u.nickname, '')) LIKE $5
+          OR lower(a.actor_user_id) LIKE $5
+          OR lower(a.action) LIKE $5
+          OR lower(a.target_type) LIKE $5
+          OR lower(a.target_id) LIKE $5
+          OR lower(coalesce(a.request_id, '')) LIKE $5
+          OR lower(coalesce(a.payload_json::text, '')) LIKE $5
+        )
+      ORDER BY a.created_at DESC
+      LIMIT $6 OFFSET $7
+    `,
+    [
+      query.actorRole ?? null,
+      actionLike,
+      targetTypeLike,
+      targetIdKeyword ?? null,
+      keywordLike,
+      pagination.limit,
+      pagination.offset,
+    ],
+  )
+
+  return {
+    items: result.rows.map(mapAdminAuditRow),
+    page: pagination.safePage,
+    limit: pagination.limit,
+    total: pagination.total,
+    totalPages: pagination.totalPages,
+  }
+}
+
 function buildAdminResetPath(email: string, token: string) {
   const params = new URLSearchParams({ email, token })
   return `/forgot-password?${params.toString()}`
@@ -438,6 +1095,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       reply.code(400)
       return fail('INVALID_INPUT', '分页参数不正确')
+    }
+
+    if (isPostgresStoreBackend()) {
+      return ok(await listAdminUsersFromPostgres(actor, parsed.data))
     }
 
     const store = await storeRepository.read()
@@ -1105,6 +1766,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       return fail('INVALID_INPUT', '分页参数不正确')
     }
 
+    if (isPostgresStoreBackend()) {
+      return ok(await listAdminWorksFromPostgres(parsed.data))
+    }
+
     const store = await storeRepository.read()
     const keyword = parsed.data.query?.toLowerCase() ?? ''
     const userMap = new Map<string, AuthRecord>(store.users.map((item) => [item.id, item]))
@@ -1334,6 +1999,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       reply.code(400)
       return fail('INVALID_INPUT', '分页参数不正确')
+    }
+
+    if (isPostgresStoreBackend()) {
+      return ok(await listAdminTasksFromPostgres(parsed.data))
     }
 
     const store = await storeRepository.read()
@@ -1769,6 +2438,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       reply.code(400)
       return fail('INVALID_INPUT', '审计查询参数不正确')
+    }
+
+    if (isPostgresStoreBackend()) {
+      return ok(await listAdminAuditFromPostgres(parsed.data))
     }
 
     const store = await storeRepository.read()

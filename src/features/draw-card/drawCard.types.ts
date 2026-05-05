@@ -1,3 +1,4 @@
+import type { GenerationContractSnapshot } from '../generation/generation.types'
 import type { GalleryImage } from '../works/works.types'
 
 export type VariationStrength = 'low' | 'medium' | 'high'
@@ -34,6 +35,7 @@ export type DrawTask = {
   updatedAt?: number
   snapshotId?: string
   generationTaskId?: string
+  contract?: GenerationContractSnapshot
 }
 
 export type DrawBatch = {

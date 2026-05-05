@@ -300,6 +300,7 @@ export function ConsumerResultActions({ preview }: ConsumerResultActionsProps) {
       text: action.text,
       guidedFlow,
       attachPreview: {
+        id: preview.id,
         src: preview.src,
         title: preview.title,
       },
@@ -352,7 +353,8 @@ export function ConsumerResultActions({ preview }: ConsumerResultActionsProps) {
     typeof versionSource.directLinks
   >((accumulator, id) => {
     const matchedLink = versionSource.directLinks.find((item) => item.id === id)
-    return matchedLink ? [...accumulator, matchedLink] : accumulator
+    if (matchedLink) accumulator.push(matchedLink)
+    return accumulator
   }, [])
   const compactDeltaItems = (() => {
     const changedItems = versionSource.deltaItems.filter((item) => item.tone !== 'carry')

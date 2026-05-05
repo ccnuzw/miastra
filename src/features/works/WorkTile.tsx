@@ -75,7 +75,13 @@ export function WorkTile({
           onClick={() => onPreview(item)}
           aria-label={`预览作品 ${item.title}`}
         >
-          <img src={item.src} alt={item.title} className="tile-image" />
+          <img
+            src={item.src}
+            alt={item.title}
+            className="tile-image"
+            loading="lazy"
+            decoding="async"
+          />
           <div className="tile-image-overlay">
             <div className="flex items-center gap-2">
               <Bolt className="h-5 w-5 text-signal-cyan" />
